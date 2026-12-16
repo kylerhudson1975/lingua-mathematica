@@ -1,0 +1,39 @@
+Lingua Mathematica image add-on (Image -> LaTeX), third-party notices
+=====================================================================
+
+encoder_model.onnx, tokenizer.json and the *.json configs
+  Pix2Text MFR-1.5 formula recognition model by Breezedeus
+  https://huggingface.co/breezedeus/pix2text-mfr-1.5  (MIT License)
+  https://github.com/breezedeus/Pix2Text              (MIT License, Copyright (c) 2022 BreezeDeus)
+
+decoder_model_merged.onnx
+  The same MFR-1.5 decoder exported with a key/value cache (identical output, much faster)
+  https://huggingface.co/strangelab/pix2text-mfr-1.5-onnx-cache  (MIT License)
+
+ort\ort.wasm.min.js, ort\ort-wasm-simd-threaded.mjs, ort\ort-wasm-simd-threaded.wasm
+  ONNX Runtime Web 1.31.1, Copyright (c) Microsoft Corporation (MIT License)
+  https://github.com/microsoft/onnxruntime
+
+imageocr.js (in the app folder) adapts the recognition loop of
+  pix2text-mfr-web 0.1.3 by Mapaor (MIT License, see LICENSE-pix2text-mfr-web.txt)
+  https://github.com/Mapaor/pix2text-mfr-web
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

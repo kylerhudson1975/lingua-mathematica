@@ -20,7 +20,8 @@ Next
 
 If chrome <> "" Then
   ' Dedicated profile folder keeps the app window separate from normal Chrome windows.
-  sh.Run """" & chrome & """ --app=""" & url & """ --user-data-dir=""" & d & "\chrome-profile"" --window-size=1500,1000", 1, False
+  ' --allow-file-access-from-files lets the offline image reader load its model from the models folder.
+  sh.Run """" & chrome & """ --app=""" & url & """ --user-data-dir=""" & d & "\chrome-profile"" --window-size=1500,1000 --allow-file-access-from-files", 1, False
 Else
-  sh.Run """" & d & "\index.html"", 1, False
+  sh.Run """" & d & "\index.html""", 1, False
 End If

@@ -1,13 +1,13 @@
-Lingua Mathematica v1.3
+Lingua Mathematica v1.4.1
 =======================
 
 Four-way converter between LaTeX, KaTeX, Unicode (plain-text math) and MathML.
 Everything is converted to LaTeX first (the "hub"), then from LaTeX to the chosen output.
 
-Double-click LinguaMathematica.vbs in this folder to start it (Windows),
-or open index.html in any modern browser. It opens in its own Google Chrome app window. No server, no internet.
+Start it with the "Lingua Mathematica" shortcut on the Desktop, or double-click LinguaMathematica.vbs
+in this folder. It opens in its own Google Chrome app window. No server, no internet.
 
-Files:
+Folder: C:\Users\kyler\AppData\Local\Lingua Mathematica
   index.html          the app
   ui.js               buttons, copy/paste, preview
   converter.js        the conversion engine
@@ -57,3 +57,33 @@ Name and look (v1.3)
   Renamed from "Math Converter" to Lingua Mathematica. New logo: a blue speech bubble with a capital Sigma
   and a purple speech bubble with a lowercase sigma, in the colours of the SRT Translator artwork.
   The window uses the same dark blue and purple palette.
+  Folder: C:\Users\kyler\AppData\Local\Lingua Mathematica
+  The previous Math Converter files, including its backups, are kept in backup-math-converter-v1.2.1\.
+
+Image -> LaTeX (v1.4)
+  The "Image -> LaTeX" panel near the top reads a picture of a printed formula and puts the LaTeX
+  into the input box (Convert from switches to LaTeX; your Convert to choice stays the same).
+  Ways to give it a picture:
+    - take a screenshot with Win+Shift+S, then press Ctrl+V anywhere in the app (or click Paste image)
+    - drag a PNG, JPG, WebP or BMP file onto the panel
+    - Choose file... to open one
+  Dark backgrounds are inverted automatically and borders are trimmed. The time taken is shown.
+  It runs completely offline on your own computer: the Pix2Text MFR-1.5 model in ONNX Runtime Web.
+  The first picture takes a few extra seconds while the model loads; after that it stays in memory.
+  The two-line geodesics take about 8 seconds on the CPU.
+  The model output is tidied (spacing, empty {} groups, \phantom, \Bigl( \Bigr) -> \left( \right)).
+  Always check the result in the preview: like every OCR it can misread unusual symbols.
+
+  Files: imageocr.js (the reader) and the models\ folder (about 135 MB: the model and ONNX Runtime).
+  Without the models folder the rest of the app works exactly as before.
+  The launcher starts Chrome with --allow-file-access-from-files (in the app's own profile only)
+  so the page can load the model from the models folder.
+  Licences: Pix2Text MFR-1.5 (MIT, Breezedeus), KV-cache decoder export (MIT, strangelab),
+  ONNX Runtime Web (MIT, Microsoft), recognition loop adapted from pix2text-mfr-web (MIT, Mapaor).
+  See models\NOTICE.txt.
+
+Fixes (v1.4.1)
+  Clear also clears the Image -> LaTeX panel: the thumbnail, the status and timing text, and the chosen file.
+  Blank spacer rows from the image reader (rows like "\\ &\\ \\") are kept as vertical space, and when the picture
+  shows a wide gap between equations a second blank row is added (the geodesics get their two blank rows back).
+  The launcher fallback line had a missing quote in v1.4 and is fixed.

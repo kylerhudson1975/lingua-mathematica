@@ -8,3 +8,6 @@ backup*/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Image -> LaTeX add-on (model + ONNX Runtime), shipped as a separate release asset
+models/

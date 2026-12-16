@@ -8,7 +8,7 @@
 <link rel="icon" type="image/svg+xml" href="lingua-mathematica.svg">
 <link rel="stylesheet" href="vendor/katex.min.css">
 <style>
-  /* Lingua Mathematica v1.3 - palette from the SRT Translator artwork */
+  /* Lingua Mathematica v1.4.1 - palette from the SRT Translator artwork */
   :root {
     --bg: #0C0B1E; --bg2: #102565; --panel: #151830; --panel2: #1B1F3D; --field: #10122A;
     --ink: #ECF0FF; --muted: #B4C0EE; --line: #48558F;
@@ -97,6 +97,22 @@
   ::selection { background: #6E2A99; color: #fff; }
   @media (max-width: 1000px) { .mml-grid { grid-template-columns: 1fr; } }
   @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+
+  /* v1.4 Image -> LaTeX panel */
+  .imgpanel { margin: 0 22px 16px; padding: 12px 14px; background: var(--panel); border: 2px solid var(--line); border-radius: 10px;
+    display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+  .imgpanel h2 { margin: 0; font-size: 21px; white-space: nowrap; }
+  .imgpanel h2 .fmt { color: var(--blue-hi); }
+  .img-drop { flex: 0 1 380px; min-width: 260px; height: 96px; border: 2px dashed var(--blue); border-radius: 10px; background: var(--field);
+    display: flex; align-items: center; justify-content: center; color: var(--muted); font-size: 18px; text-align: center; padding: 6px 10px; cursor: pointer; overflow: hidden; }
+  .img-drop:focus { outline: 3px solid var(--focus); outline-offset: 2px; }
+  .img-drop.over { border-color: var(--purple); background: #1E1840; }
+  .img-drop.busy { border-style: solid; border-color: var(--purple); }
+  .img-drop img { max-height: 84px; max-width: 100%; background: #fff; border-radius: 4px; }
+  .img-status { flex: 1 1 300px; font-size: 19px; color: var(--muted); }
+  .img-status.work { color: #DF8DFF; }
+  .img-status.ok { color: #9CE6B4; }
+  .img-status.bad { color: #FF9CC2; }
 </style>
 </head>
 <body>
@@ -104,7 +120,7 @@
   <img class="logo" src="lingua-mathematica-logo.png" alt="" width="52" height="52">
   <h1>Lingua Mathematica</h1>
   <span class="sub">LaTeX &#8646; KaTeX &#8646; Unicode &#8646; MathML</span>
-  <span class="ver">v1.3 &middot; offline</span>
+  <span class="ver">v1.4.1 &middot; offline</span>
 </header>
 
 <div class="controls">
@@ -134,6 +150,18 @@
   <button id="clearBtn">Clear</button>
   <label class="opt" id="prettyOpt"><input type="checkbox" id="prettyChk" checked> Indent MathML</label>
 </div>
+
+<section class="imgpanel" aria-label="Image to LaTeX">
+  <h2>Image &#8594; <span class="fmt">LaTeX</span></h2>
+  <div class="img-drop" id="imgDrop" tabindex="0" title="Drop a picture here, or click and press Ctrl+V">
+    <span id="imgHint">Drop a formula picture here,<br>or press Ctrl+V to paste a screenshot</span>
+    <img id="imgThumb" alt="The picture being read" hidden>
+  </div>
+  <button id="imgPasteBtn" class="primary" title="Read a picture from the clipboard (Win+Shift+S, then click here)">Paste image</button>
+  <button id="imgFileBtn" title="Open a PNG, JPG, WebP or BMP file">Choose file&hellip;</button>
+  <input type="file" id="imgFile" accept=".png,.jpg,.jpeg,.webp,.bmp,image/png,image/jpeg,image/webp,image/bmp" hidden>
+  <div class="img-status" id="imgStatus" aria-live="polite">Reads printed formulas offline. The result goes into the input box as LaTeX.</div>
+</section>
 
 <main>
   <section class="panel">
@@ -208,5 +236,6 @@
 <script src="stress-examples.js"></script>
 <script src="converter.js"></script>
 <script src="ui.js"></script>
+<script src="imageocr.js"></script>
 </body>
 </html>

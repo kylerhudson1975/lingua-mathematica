@@ -163,7 +163,7 @@
       run();
     });
   })();
-  $("clearBtn").addEventListener("click", () => { input.value = ""; run(); input.focus(); });
+  $("clearBtn").addEventListener("click", () => { input.value = ""; if (window.LMImageClear) window.LMImageClear(); run(); input.focus(); });
 
   function toast(msg) {
     const t = $("toast"); t.textContent = msg; t.classList.add("show");
