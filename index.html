@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lingua Mathematica</title>
+<link rel="icon" href="lingua-mathematica.ico">
+<link rel="icon" type="image/svg+xml" href="lingua-mathematica.svg">
+<link rel="stylesheet" href="vendor/katex.min.css">
+<style>
+  /* Lingua Mathematica v1.3 - palette from the SRT Translator artwork */
+  :root {
+    --bg: #0C0B1E; --bg2: #102565; --panel: #151830; --panel2: #1B1F3D; --field: #10122A;
+    --ink: #ECF0FF; --muted: #B4C0EE; --line: #48558F;
+    --blue: #7E9AEA; --blue-deep: #2D53CA; --blue-hi: #9CB6FF;
+    --purple: #B45BE0; --purple-deep: #6E2A99;
+    --accent: #7E9AEA; --accent-ink: #0C0B1E;
+    --warn-bg: #2A2340; --warn-line: #C9A2F0; --err-bg: #3A1530; --err-line: #FF8FB8;
+    --focus: #DF8DFF;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; color: var(--ink);
+    background: radial-gradient(1200px 600px at 0% 0%, #102565 0%, rgba(16,37,101,0) 60%),
+                radial-gradient(1100px 700px at 100% 0%, #3B1255 0%, rgba(59,18,85,0) 60%), var(--bg);
+    background-attachment: fixed;
+    font-family: "Segoe UI", Arial, sans-serif; font-size: 19px; line-height: 1.4; }
+  header { display: flex; align-items: center; gap: 16px; padding: 14px 22px 10px;
+    border-bottom: 3px solid transparent; border-image: linear-gradient(90deg, #485FC3, #9539C1) 1; }
+  header .logo { width: 52px; height: 52px; flex: none; }
+  header h1 { margin: 0; font-size: 32px; letter-spacing: 0.3px; color: #ECF0FF; }
+  header .sub { color: var(--muted); font-size: 19px; }
+  header .ver { margin-left: auto; color: var(--muted); font-size: 16px; }
+  .controls { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 14px; padding: 12px 22px 14px; }
+  .ctl { display: flex; flex-direction: column; gap: 4px; }
+  .ctl label { font-weight: 600; font-size: 18px; }
+  select { font-size: 21px; padding: 8px 12px; border: 2px solid var(--line); border-radius: 8px; background: var(--field); color: var(--ink); min-width: 220px; }
+  select option { background: var(--field); color: var(--ink); }
+  button { font-size: 19px; padding: 9px 16px; border: 2px solid var(--blue); border-radius: 8px;
+    background: var(--panel2); color: var(--blue-hi); cursor: pointer; font-weight: 600; }
+  button:hover { background: #262C58; border-color: var(--blue-hi); }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, summary:focus-visible, input:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+  button.primary { background: linear-gradient(180deg, #5570D8, #2D53CA); border-color: #8CA6FA; color: #FFFFFF; }
+  button.primary:hover { background: linear-gradient(180deg, #6A84E6, #3A60D6); }
+  button.small { font-size: 17px; padding: 5px 12px; }
+  .arrow { font-size: 28px; padding-bottom: 6px; color: var(--purple); }
+  main { padding: 0 22px 18px; display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .panel { background: var(--panel); border: 2px solid var(--line); border-radius: 10px; display: flex; flex-direction: column; min-width: 0; }
+  .panel .head { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-bottom: 2px solid var(--line);
+    background: linear-gradient(90deg, rgba(72,95,195,0.35), rgba(149,57,193,0.22)); border-radius: 8px 8px 0 0; }
+  .panel .head h2 { margin: 0; font-size: 21px; flex: 1; }
+  .panel .head .fmt { color: var(--blue-hi); font-weight: 700; }
+  textarea { width: 100%; min-height: 240px; resize: vertical; border: 0; padding: 12px 14px; font-size: 22px; line-height: 1.45;
+    font-family: "Cascadia Mono", Consolas, "Courier New", monospace; color: var(--ink); background: var(--field); caret-color: var(--focus); }
+  textarea::placeholder { color: #8E99CC; }
+  textarea[readonly] { background: #0E1026; }
+  .panel .foot { padding: 6px 12px; color: var(--muted); font-size: 16px; border-top: 1px solid var(--line); min-height: 30px; }
+  .preview { grid-column: 1 / -1; background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 10px 16px 14px; }
+  .preview h2 { margin: 0 0 6px; font-size: 21px; color: var(--ink); }
+  .preview h2 small { font-weight: 400; color: var(--muted); font-size: 17px; }
+  #preview, #previewOut { font-size: 34px; overflow-x: auto; padding: 10px 4px; min-height: 80px; color: #F4F6FF; }
+  .preview .two { display: grid; grid-template-columns: 1fr; gap: 10px; }
+  .preview .two > div { min-width: 0; border-top: 1px solid var(--line); padding-top: 4px; }
+  .preview .two > div:first-child { border-top: 0; }
+  .preview .lbl { color: var(--muted); font-size: 17px; }
+  .notes { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+  .note { padding: 9px 14px; border-radius: 8px; border: 2px solid; font-size: 18px; color: var(--ink); }
+  .note.warn { background: var(--warn-bg); border-color: var(--warn-line); }
+  .note.err { background: var(--err-bg); border-color: var(--err-line); }
+  .note ul { margin: 4px 0 0 22px; padding: 0; }
+  .hidden { display: none !important; }
+  details.help { grid-column: 1 / -1; background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 8px 16px; }
+  details.help summary { font-size: 20px; font-weight: 600; cursor: pointer; }
+  details.help table { border-collapse: collapse; margin: 8px 0; width: 100%; }
+  details.help td, details.help th { border: 1px solid var(--line); padding: 6px 10px; text-align: left; vertical-align: top; font-size: 18px; }
+  details.help th { background: var(--panel2); }
+  .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #6E2A99; color: #fff; padding: 10px 20px;
+    border: 2px solid #DF8DFF; border-radius: 8px; font-size: 19px; opacity: 0; transition: opacity 0.2s; pointer-events: none; }
+  .toast.show { opacity: 1; }
+  .opt { display: flex; align-items: center; gap: 8px; font-size: 18px; padding-bottom: 10px; }
+  .opt input { width: 22px; height: 22px; }
+  input[type=checkbox] { accent-color: #9539C1; }
+  details.mml { grid-column: 1 / -1; background: var(--panel); border: 2px solid var(--line); border-radius: 10px; padding: 8px 16px 14px; }
+  details.mml summary { font-size: 21px; font-weight: 700; cursor: pointer; padding: 2px 0 6px; }
+  details.mml summary small { font-weight: 400; color: var(--muted); font-size: 17px; }
+  .mml-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .mml-grid > div { min-width: 0; display: flex; flex-direction: column; }
+  .mml-head { display: flex; align-items: center; gap: 12px; min-height: 44px; margin-bottom: 6px; flex-wrap: wrap; }
+  .mml-head .lbl { color: var(--muted); font-size: 17px; flex: 1; }
+  #mmlRender { font-size: 34px; overflow-x: auto; padding: 10px 8px; min-height: 120px; border: 2px solid var(--line); border-radius: 8px; background: var(--field); color: #F4F6FF; flex: 1; }
+  #mmlRender math { display: block; }
+  #mmlCode { width: 100%; min-height: 260px; resize: vertical; border: 2px solid var(--line); border-radius: 8px; padding: 10px 12px;
+    font-size: 20px; line-height: 1.4; font-family: "Cascadia Mono", Consolas, "Courier New", monospace; background: #0E1026; color: var(--ink); flex: 1; }
+  #copyMmlBtn { font-size: 19px; padding: 8px 18px; }
+  #copyMmlBtn.done { background: #6E2A99; border-color: #DF8DFF; color: #fff; }
+  .mml-opt { display: flex; align-items: center; gap: 8px; font-size: 17px; color: var(--ink); }
+  .mml-opt input { width: 22px; height: 22px; }
+  ::selection { background: #6E2A99; color: #fff; }
+  @media (max-width: 1000px) { .mml-grid { grid-template-columns: 1fr; } }
+  @media (max-width: 1000px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>
+  <img class="logo" src="lingua-mathematica-logo.png" alt="" width="52" height="52">
+  <h1>Lingua Mathematica</h1>
+  <span class="sub">LaTeX &#8646; KaTeX &#8646; Unicode &#8646; MathML</span>
+  <span class="ver">v1.3 &middot; offline</span>
+</header>
+
+<div class="controls">
+  <div class="ctl">
+    <label for="srcFmt">Convert from</label>
+    <select id="srcFmt">
+      <option value="latex">LaTeX</option>
+      <option value="katex">KaTeX</option>
+      <option value="unicode">Unicode (plain text)</option>
+      <option value="mathml">MathML</option>
+    </select>
+  </div>
+  <div class="arrow" aria-hidden="true">&#10140;</div>
+  <div class="ctl">
+    <label for="tgtFmt">Convert to</label>
+    <select id="tgtFmt">
+      <option value="latex">LaTeX</option>
+      <option value="katex">KaTeX</option>
+      <option value="unicode" selected>Unicode (plain text)</option>
+      <option value="mathml">MathML</option>
+    </select>
+  </div>
+  <button id="swapBtn" title="Swap the two formats and move the output back into the input">&#8646; Swap</button>
+  <button id="exampleBtn" class="primary" title="Load the coherence Lagrangian test formula">&#9733; Load example</button>
+  <label class="ctl" for="stressSel" style="font-weight:600">Stress tests</label>
+  <select id="stressSel" title="Load a hard test formula (LaTeX)"><option value="">Choose a formula&hellip;</option></select>
+  <button id="clearBtn">Clear</button>
+  <label class="opt" id="prettyOpt"><input type="checkbox" id="prettyChk" checked> Indent MathML</label>
+</div>
+
+<main>
+  <section class="panel">
+    <div class="head">
+      <h2>Input <span class="fmt" id="srcName"></span></h2>
+      <button class="small" id="pasteBtn" title="Paste from the clipboard">Paste</button>
+      <button class="small" id="copyInBtn">Copy</button>
+    </div>
+    <textarea id="input" spellcheck="false" placeholder="Paste your formula here&hellip;"></textarea>
+    <div class="foot" id="inFoot"></div>
+  </section>
+
+  <section class="panel">
+    <div class="head">
+      <h2>Output <span class="fmt" id="tgtName"></span></h2>
+      <button class="small" id="useOutBtn" title="Move the output into the input box and make its format the source">Use as input</button>
+      <button class="small primary" id="copyOutBtn">Copy output</button>
+    </div>
+    <textarea id="output" spellcheck="false" readonly></textarea>
+    <div class="foot" id="outFoot"></div>
+  </section>
+
+  <div class="notes">
+    <div class="note err hidden" id="errBox"></div>
+    <div class="note warn hidden" id="warnBox"></div>
+  </div>
+
+  <section class="preview">
+    <h2>Preview <small>(rendered with KaTeX)</small></h2>
+    <div class="two">
+      <div><div class="lbl">Input formula</div><div id="preview"></div></div>
+      <div><div class="lbl">Output, converted back and rendered (checks the round trip)</div><div id="previewOut"></div></div>
+    </div>
+  </section>
+
+
+  <details class="mml" id="mathmlPanel" open>
+    <summary>MathML <small>(Chrome's own MathML rendering, plus the MathML code to copy)</small></summary>
+    <div class="mml-grid">
+      <div>
+        <div class="mml-head"><span class="lbl">Rendered as MathML (Chrome native)</span></div>
+        <div id="mmlRender" aria-live="polite"></div>
+      </div>
+      <div>
+        <div class="mml-head">
+          <span class="lbl">MathML code</span>
+          <label class="mml-opt" title="Adds the original LaTeX inside the MathML; Word and other programs use it"><input type="checkbox" id="mmlAnnotChk" checked> include LaTeX annotation</label>
+          <button id="copyMmlBtn" class="primary" title="Copy the MathML code">Copy MathML</button>
+        </div>
+        <textarea id="mmlCode" spellcheck="false" readonly aria-label="MathML code"></textarea>
+      </div>
+    </div>
+  </details>
+
+  <details class="help">
+    <summary>What each direction handles</summary>
+    <table>
+      <tr><th>Direction</th><th>Good at</th><th>Limits</th></tr>
+      <tr><td>LaTeX &rarr; KaTeX</td><td>Cleans up extra braces from editors ({&rho; }_{C} &rarr; \rho_C, \mathrm{\nabla } &rarr; \nabla) and swaps a few commands KaTeX lacks (\dfrac &rarr; \frac, \bm &rarr; \boldsymbol).</td><td>Anything KaTeX can't render is reported under the boxes.</td></tr>
+      <tr><td>LaTeX &rarr; Unicode</td><td>Plain-text math for X posts: real symbols, &sup2; &#8308; &#8319; superscripts, &frac12; &#8531; fractions, inline a/b fractions, _subscripts.</td><td>Multi-line equations are kept on separate lines; matrices are written as (a, b; c, d) and cases as { &hellip;; &hellip; (you'll get a note).</td></tr>
+      <tr><td>Unicode &rarr; LaTeX</td><td>Best-effort reading of plain-text math: symbols, &sup2;, &frac12;, _subscripts, ^(...), a/b fractions, &radic;, |x|, accents.</td><td>Plain text is ambiguous; check the preview. Matrices written as (a, b; c, d), [..; ..] or |..; ..|, cases, and multi-line equations are rebuilt.</td></tr>
+      <tr><td>LaTeX &#8646; MathML</td><td>LaTeX &rarr; MathML uses Temml; MathML &rarr; LaTeX uses mathml-to-latex. If MathML carries its original LaTeX (an annotation), that is used.</td><td>MathML from other programs may come back with \left&hellip;\right or slightly different commands, but should render the same.</td></tr>
+    </table>
+    <p>Everything runs on this computer. Nothing is uploaded. Shortcuts: Ctrl+Shift+S swaps, Ctrl+Shift+C copies the output.</p>
+  </details>
+</main>
+<div class="toast" id="toast"></div>
+
+<script src="vendor/katex.min.js"></script>
+<script src="vendor/temml.min.js"></script>
+<script src="vendor/mathml-to-latex.min.js"></script>
+<script src="stress-examples.js"></script>
+<script src="converter.js"></script>
+<script src="ui.js"></script>
+</body>
+</html>

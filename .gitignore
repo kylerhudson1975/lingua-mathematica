@@ -1,0 +1,10 @@
+# Browser profile created by the Chrome app-mode launcher
+chrome-profile/
+
+# Local backups
+backup*/
+
+# OS clutter
+Thumbs.db
+Desktop.ini
+.DS_Store
