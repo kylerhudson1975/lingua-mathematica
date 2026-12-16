@@ -51,7 +51,7 @@ Download the zip from the [latest release](https://github.com/kylerhudson1975/li
 
 ## License
 
-Lingua Mathematica is released under the [MIT License](LICENSE), © 2026 Kyle R. Hudson.
+Lingua Mathematica is released under the [MIT License](LICENSE), © 2026 Kyle R. Hudson & Grok Bot.
 
 It bundles these open-source libraries, each under its own MIT license (kept in [`vendor/licenses/`](vendor/licenses)):
 
