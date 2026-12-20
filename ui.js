@@ -61,7 +61,10 @@
     const perr = renderInto($("preview"), r.previewLatex);
 
     if (r.output && r.output.trim()) {
-      if (tgt === "unicode" || tgt === "mathml") {
+      if (r.mixed && r.previewLatex) {
+        // v1.5.1: mixed prose + math: the round trip through Unicode would lose the prose spacing, so show the mixed preview
+        renderInto($("previewOut"), r.previewLatex);
+      } else if (tgt === "unicode" || tgt === "mathml") {
         try {
           const back = MathConverter.convert(r.output, tgt, "latex", libs);
           renderInto($("previewOut"), back.latex);

@@ -4,7 +4,7 @@
 
 **Offline four-way math converter: LaTeX ⇄ KaTeX ⇄ Unicode ⇄ MathML**
 
-Version 1.5.0 · by Kyle R. Hudson
+Version 1.5.1 · by Kyle R. Hudson
 
 ![Lingua Mathematica v1.4.3 after reading the Scale-Dependent Geometry geodesics from a screenshot with Image → LaTeX, converted to Unicode, with the KaTeX preview](docs/screenshot.png)
 
@@ -50,6 +50,13 @@ The image reader needs the `models/` folder (about 135 MB) next to `index.html`.
 
 **On Windows, start the app with `LinguaMathematica.vbs`** (or a shortcut to it). The launcher lets the page load the model from the `models/` folder; if you open `index.html` directly, the browser may block that.
 
+## Mixed prose + math (new in v1.5.1)
+
+- **Mixed prose + LaTeX → Unicode.** Text that mixes English prose with delimited math (`$…$`, `$$…$$`, `\(…\)`, `\[…\]` and `equation` environments) is converted with the prose kept as written: spacing, line breaks, punctuation and currency amounts such as `$50` stay as they are, and only the math is turned into Unicode. Formulas with no prose are converted exactly as before.
+- **Mixed prose + math (Ollama `glm-ocr`).** The **Engine** menu under the Image → LaTeX panel has a new **Mixed prose + math (Ollama glm-ocr, offline)** choice. It sends the picture to the local helper (`/api/ocr-mixed`), which asks a local Ollama model, `glm-ocr`, to transcribe the English text and the math together. The transcription (prose with `$…$` math) goes into the input box, and *Convert to* is set to Unicode. It needs Ollama running on the same computer with the model installed (`ollama pull glm-ocr`); nothing is uploaded.
+- **Dark-mode screenshots.** Before the mixed reader sees a picture, the helper checks the brightness of its border. A dark-background screenshot is inverted to dark text on white and enlarged 2× (with Windows `System.Drawing`, or a pure-Python fallback); light screenshots are passed through unchanged. An equation number such as `(1.3)` that the reader puts on its own line under a one-line display equation is moved back onto the end of that equation.
+- **Fixes.** The previews, the MathML panel and **Open in Word** handle mixed prose + math, and the column specification of `\begin{array}{cc}` (or `tabular`) is no longer read as content.
+
 ## How to run
 
 Download the zip from the [latest release](https://github.com/kylerhudson1975/lingua-mathematica/releases) (or clone this repo) and unzip it anywhere.
@@ -68,7 +75,7 @@ Download the zip from the [latest release](https://github.com/kylerhudson1975/li
 | `imageocr.js` | Image → LaTeX reader (v1.4) |
 | `models/` | Image → LaTeX model and ONNX Runtime Web (full release zip only) |
 | `LinguaMathematica.vbs` | Windows launcher (Chrome app mode); uses its own folder, so it works from anywhere |
-| `LinguaMathematica-server.py`, `LinguaMathematica-helper.ps1` | Local helper (v1.5.0) for **Paste image** and **Open in Word**, started hidden by the launcher; listens on 127.0.0.1 only |
+| `LinguaMathematica-server.py`, `LinguaMathematica-helper.ps1` | Local helper (v1.5.0) for **Paste image**, **Open in Word** and, since v1.5.1, the mixed prose + math reader; started hidden by the launcher; listens on 127.0.0.1 only |
 | `lingua-mathematica.ico`, `.svg`, `-logo.png` | Icon and logo |
 | `vendor/` | Bundled libraries and their licenses |
 | `README.txt` | Plain-text notes, including version history |

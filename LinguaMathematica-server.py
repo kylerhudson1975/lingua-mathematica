@@ -10,7 +10,7 @@ import json, os, re, sys, time, glob, struct, zlib, hashlib, zipfile, subprocess
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
 
-VERSION = "1.5.0"
+VERSION = "1.5.1"
 APP_DIR = os.path.dirname(os.path.abspath(__file__))
 PORTS = [17841]  # fixed, so the page never probes closed ports (which Chrome logs as errors)
 EXPORT_DIR = os.path.join(APP_DIR, "word-exports")
@@ -396,6 +396,10 @@ class H(BaseHTTPRequestHandler):
         if u.path == "/api/ping":
             return self.reply(200, {"ok": True, "app": "Lingua Mathematica helper", "version": VERSION, "pid": os.getpid(),
                                     "word": find_word(), "xsl": bool(find_xsl())})
+        if u.path == "/api/ocr-mixed/status":
+            if not origin_ok(self.headers.get("Origin")):
+                return self.reply(403, {"ok": False, "reason": "forbidden"})
+            return self.reply(200, mixed_status())
         if u.path == "/api/clipboard-image":
             if not origin_ok(self.headers.get("Origin")):
                 return self.reply(403, {"ok": False, "reason": "forbidden"})
@@ -416,6 +420,26 @@ class H(BaseHTTPRequestHandler):
             self.reply(200, {"ok": True})
             threading.Thread(target=self.server.shutdown, daemon=True).start()
             return
+        if u.path == "/api/ocr-mixed":
+            try:
+                n = int(self.headers.get("Content-Length") or 0)
+                if n <= 0 or n > MAX_BODY:
+                    return self.reply(400, {"ok": False, "message": "The picture is empty or too large."})
+                raw = self.rfile.read(n)
+                ctype = (self.headers.get("Content-Type") or "").lower()
+                if "application/json" in ctype:
+                    import base64
+                    durl = json.loads(raw.decode("utf-8")).get("image", "")
+                    raw = base64.b64decode(durl.split(",", 1)[-1])
+                res = ocr_mixed(raw)
+                res["ok"] = True
+                return self.reply(200, res)
+            except LookupError as e:
+                return self.reply(503, {"ok": False, "message": str(e)})
+            except ValueError as e:
+                return self.reply(422, {"ok": False, "message": str(e)})
+            except Exception as e:
+                return self.reply(500, {"ok": False, "message": "Mixed OCR failed: " + str(e)[:300]})
         if u.path == "/api/open-in-word":
             try:
                 n = int(self.headers.get("Content-Length") or 0)
@@ -441,6 +465,410 @@ class H(BaseHTTPRequestHandler):
             except Exception as e:
                 return self.reply(500, {"ok": False, "message": "Couldn't make the Word document: " + str(e)[:300]})
         return self.reply(404, {"ok": False, "reason": "not-found"})
+
+# ---------------------------------------------------------------- v1.5.1: mixed prose + math OCR through a local Ollama model
+OLLAMA = "http://127.0.0.1:11434"
+MIXED_MODEL = "glm-ocr"
+MIXED_PROMPT = (
+    "Transcribe this image exactly.\n"
+    "Rules:\n"
+    "- Copy the English prose verbatim, with its punctuation and paragraph breaks.\n"
+    "- Wrap every inline math expression in single dollar signs: $...$\n"
+    "- Put every display (standalone) equation on its own lines, wrapped in double dollar signs: $$...$$\n"
+    "- Write all mathematics as LaTeX. Keep accents, subscripts, superscripts, Greek letters and bold symbols exactly as printed.\n"
+    "- Do not add explanations, labels, headings or markdown code fences. Output only the transcription."
+)
+
+def ollama_json(path, payload=None, timeout=10):
+    import urllib.request
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(OLLAMA + path, data=data, headers={"Content-Type": "application/json"},
+                                 method="POST" if payload is not None else "GET")
+    # bypass any system proxy for localhost
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with opener.open(req, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+def mixed_status():
+    try:
+        tags = ollama_json("/api/tags", None, 5)
+    except Exception:
+        return {"ok": False, "reason": "ollama-not-running", "model": MIXED_MODEL,
+                "message": "Ollama isn't running. Start Ollama, then try again."}
+    names = [m.get("name", "") for m in tags.get("models", [])]
+    have = any(n == MIXED_MODEL or n.split(":")[0] == MIXED_MODEL for n in names)
+    if not have:
+        return {"ok": False, "reason": "model-missing", "model": MIXED_MODEL,
+                "message": "The Ollama model " + MIXED_MODEL + " isn't installed. Run: ollama pull " + MIXED_MODEL}
+    return {"ok": True, "model": MIXED_MODEL}
+
+def clean_mixed(text):
+    s = str(text or "")
+    s = re.sub(r"<think>[\s\S]*?</think>", "", s).strip()
+    m = re.match(r"^```[A-Za-z]*\s*\n?([\s\S]*?)\n?\s*```$", s)
+    if m:
+        s = m.group(1).strip()
+    s = s.replace("\r\n", "\n")
+    # display math written as \[ ... \] or \( ... \) -> $$ / $
+    s = re.sub(r"\\\[([\s\S]*?)\\\]", lambda m: "$$" + m.group(1).strip() + "$$", s)
+    s = re.sub(r"\\\(([\s\S]*?)\\\)", lambda m: "$" + m.group(1).strip() + "$", s)
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip()
+
+# ---- v1.5.1 dark-mode preprocessing for mixed OCR (standard library only) ----
+import struct, zlib
+
+def _png_decode(data):
+    """Decode a non-interlaced 8/16-bit PNG to (w, h, rows of RGB bytes). Returns None if unsupported."""
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        return None
+    pos = 8
+    w = h = depth = ctype = interlace = None
+    idat = []
+    plte = b""
+    trns = b""
+    while pos + 8 <= len(data):
+        ln, typ = struct.unpack(">I4s", data[pos:pos + 8])
+        chunk = data[pos + 8:pos + 8 + ln]
+        pos += 12 + ln
+        if typ == b"IHDR":
+            w, h, depth, ctype, comp, filt, interlace = struct.unpack(">IIBBBBB", chunk)
+        elif typ == b"PLTE":
+            plte = chunk
+        elif typ == b"tRNS":
+            trns = chunk
+        elif typ == b"IDAT":
+            idat.append(chunk)
+        elif typ == b"IEND":
+            break
+    if w is None or interlace != 0 or depth not in (1, 2, 4, 8, 16):
+        return None
+    channels = {0: 1, 2: 3, 3: 1, 4: 2, 6: 4}.get(ctype)
+    if channels is None:
+        return None
+    if ctype == 3 and depth == 16:
+        return None
+    raw = zlib.decompress(b"".join(idat))
+    bpp = max(1, (channels * depth) // 8)
+    stride = (w * channels * depth + 7) // 8
+    rows = []
+    prev = bytearray(stride)
+    p = 0
+    for y in range(h):
+        ft = raw[p]; p += 1
+        line = bytearray(raw[p:p + stride]); p += stride
+        if ft == 1:
+            for i in range(bpp, stride):
+                line[i] = (line[i] + line[i - bpp]) & 255
+        elif ft == 2:
+            for i in range(stride):
+                line[i] = (line[i] + prev[i]) & 255
+        elif ft == 3:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                line[i] = (line[i] + ((a + prev[i]) >> 1)) & 255
+        elif ft == 4:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                pa = abs(b - c); pb = abs(a - c); pc = abs(a + b - 2 * c)
+                pr = a if (pa <= pb and pa <= pc) else (b if pb <= pc else c)
+                line[i] = (line[i] + pr) & 255
+        elif ft != 0:
+            return None
+        prev = line
+        rows.append(line)
+    out = []
+    maxv = (1 << depth) - 1
+    for line in rows:
+        rgb = bytearray(w * 3)
+        if depth < 8:
+            vals = []
+            per = 8 // depth
+            mask = maxv
+            for byte in line:
+                for k in range(per):
+                    vals.append((byte >> (8 - depth * (k + 1))) & mask)
+            vals = vals[:w * channels]
+        elif depth == 16:
+            vals = list(line[0::2])
+            maxv8 = 255
+        else:
+            vals = list(line)
+        for x in range(w):
+            o = x * channels
+            if ctype == 3:
+                idx = vals[o]
+                r, g, b = plte[idx * 3:idx * 3 + 3] if (idx + 1) * 3 <= len(plte) else (0, 0, 0)
+                a = trns[idx] if idx < len(trns) else 255
+            elif ctype in (0, 4):
+                v = vals[o]
+                if depth < 8:
+                    v = v * 255 // maxv
+                r = g = b = v
+                if ctype == 4:
+                    a = vals[o + 1]
+                    if depth < 8:
+                        a = a * 255 // maxv
+                else:
+                    a = 255
+                    if trns and len(trns) >= 2:
+                        key = struct.unpack(">H", trns[:2])[0]
+                        if depth == 16:
+                            key >>= 8
+                        elif depth < 8:
+                            key = key * 255 // maxv
+                        if v == key:
+                            a = 0
+            else:
+                r, g, b = vals[o], vals[o + 1], vals[o + 2]
+                if depth == 16:
+                    pass
+                a = vals[o + 3] if ctype == 6 else 255
+                if ctype == 2 and len(trns) >= 6:
+                    kr, kg, kb = struct.unpack(">HHH", trns[:6])
+                    if depth == 16:
+                        kr, kg, kb = kr >> 8, kg >> 8, kb >> 8
+                    if (r, g, b) == (kr, kg, kb):
+                        a = 0
+            if a != 255:  # composite onto white
+                r = (r * a + 255 * (255 - a)) // 255
+                g = (g * a + 255 * (255 - a)) // 255
+                b = (b * a + 255 * (255 - a)) // 255
+            rgb[x * 3] = r; rgb[x * 3 + 1] = g; rgb[x * 3 + 2] = b
+        out.append(rgb)
+    return w, h, out
+
+def _png_encode_rgb(w, h, rows):
+    raw = bytearray()
+    for r in rows:
+        raw.append(0)
+        raw += r
+    def chunk(t, d):
+        return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+
+def _lanczos_weights(n_in, n_out, a=3):
+    import math
+    scale = n_in / n_out
+    fscale = max(1.0, scale)
+    support = a * fscale
+    table = []
+    for o in range(n_out):
+        center = (o + 0.5) * scale
+        lo = max(0, int(math.floor(center - support + 0.5)))
+        hi = min(n_in, int(math.floor(center + support + 0.5)))
+        ws = []
+        for i in range(lo, hi):
+            x = (i + 0.5 - center) / fscale
+            if x == 0:
+                wv = 1.0
+            elif -a < x < a:
+                px = math.pi * x
+                wv = a * math.sin(px) * math.sin(px / a) / (px * px)
+            else:
+                wv = 0.0
+            ws.append(wv)
+        s = sum(ws) or 1.0
+        table.append((lo, [v / s for v in ws]))
+    return table
+
+def _resize_lanczos(w, h, rows, nw, nh):
+    # horizontal
+    tw = _lanczos_weights(w, nw)
+    tmp = []
+    for row in rows:
+        nr = bytearray(nw * 3)
+        for o, (lo, ws) in enumerate(tw):
+            sr = sg = sb = 0.0
+            base = lo * 3
+            for k, wv in enumerate(ws):
+                j = base + k * 3
+                sr += row[j] * wv; sg += row[j + 1] * wv; sb += row[j + 2] * wv
+            nr[o * 3] = min(255, max(0, int(sr + 0.5)))
+            nr[o * 3 + 1] = min(255, max(0, int(sg + 0.5)))
+            nr[o * 3 + 2] = min(255, max(0, int(sb + 0.5)))
+        tmp.append(nr)
+    th = _lanczos_weights(h, nh)
+    out = []
+    for o, (lo, ws) in enumerate(th):
+        nr = bytearray(nw * 3)
+        acc = [0.0] * (nw * 3)
+        for k, wv in enumerate(ws):
+            src = tmp[lo + k]
+            for j in range(nw * 3):
+                acc[j] += src[j] * wv
+        for j in range(nw * 3):
+            nr[j] = min(255, max(0, int(acc[j] + 0.5)))
+        out.append(nr)
+    return out
+
+DARK_UPSCALE_BELOW = 1400   # upscale dark captures narrower than this
+DARK_UPSCALE = 2
+
+def _dark_mode_preprocess_stdlib(img_bytes):
+    """If the picture has a dark background, invert it to dark-on-white and upscale small captures 2x.
+    Light pictures are returned unchanged (same bytes). Any failure returns the original bytes."""
+    try:
+        dec = _png_decode(img_bytes)
+        if not dec:
+            return img_bytes, False
+        w, h, rows = dec
+        border = []
+        def lum(row, x):
+            return (299 * row[x * 3] + 587 * row[x * 3 + 1] + 114 * row[x * 3 + 2]) // 1000
+        for x in range(w):
+            border.append(lum(rows[0], x)); border.append(lum(rows[h - 1], x))
+        for y in range(h):
+            border.append(lum(rows[y], 0)); border.append(lum(rows[y], w - 1))
+        border.sort()
+        if border[len(border) >> 1] >= 128:
+            return img_bytes, False
+        inv = [bytearray(255 - v for v in r) for r in rows]
+        nw, nh = w, h
+        if w < DARK_UPSCALE_BELOW:
+            nw, nh = w * DARK_UPSCALE, h * DARK_UPSCALE
+            inv = _resize_lanczos(w, h, inv, nw, nh)
+        return _png_encode_rgb(nw, nh, inv), True
+    except Exception:
+        return img_bytes, False
+
+
+
+_DARK_PS = r"""
+$ErrorActionPreference = 'Stop'
+try {
+  Add-Type -AssemblyName System.Drawing
+  $src = [System.Drawing.Bitmap]::FromFile($env:LM_DARK_IN)
+  $w = $src.Width; $h = $src.Height
+  $border = New-Object System.Collections.Generic.List[int]
+  for ($x = 0; $x -lt $w; $x++) {
+    foreach ($y in 0, ($h - 1)) { $c = $src.GetPixel($x, $y); $border.Add([int](0.299 * $c.R + 0.587 * $c.G + 0.114 * $c.B)) }
+  }
+  for ($y = 0; $y -lt $h; $y++) {
+    foreach ($x in 0, ($w - 1)) { $c = $src.GetPixel($x, $y); $border.Add([int](0.299 * $c.R + 0.587 * $c.G + 0.114 * $c.B)) }
+  }
+  $border.Sort()
+  if ($border[$border.Count -shr 1] -ge 128) { $src.Dispose(); Write-Output 'light'; exit 0 }
+  $scale = 1
+  if ($w -lt 1400) { $scale = 2 }
+  $dst = New-Object System.Drawing.Bitmap ($w * $scale), ($h * $scale)
+  $g = [System.Drawing.Graphics]::FromImage($dst)
+  $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+  $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+  $cm = New-Object System.Drawing.Imaging.ColorMatrix
+  $cm.Matrix00 = -1; $cm.Matrix11 = -1; $cm.Matrix22 = -1; $cm.Matrix33 = 1
+  $cm.Matrix40 = 1; $cm.Matrix41 = 1; $cm.Matrix42 = 1
+  $ia = New-Object System.Drawing.Imaging.ImageAttributes
+  $ia.SetColorMatrix($cm)
+  $g.DrawImage($src, (New-Object System.Drawing.Rectangle 0, 0, $dst.Width, $dst.Height), 0, 0, $w, $h, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+  $g.Dispose()
+  $dst.Save($env:LM_DARK_OUT, [System.Drawing.Imaging.ImageFormat]::Png)
+  $dst.Dispose(); $src.Dispose()
+  Write-Output 'dark'
+  exit 0
+} catch {
+  Write-Output ('error: ' + $_.Exception.Message)
+  exit 1
+}
+"""
+
+def _dark_mode_preprocess_gdi(img_bytes):
+    """Windows System.Drawing version: same invert + 2x, about 0.4 s instead of several seconds. None if unavailable."""
+    import tempfile
+    if os.name != "nt" or not os.path.exists(POWERSHELL):
+        return None
+    tmp = tempfile.mkdtemp(prefix="lm-dark-")
+    try:
+        src = os.path.join(tmp, "in.img")
+        dst = os.path.join(tmp, "out.png")
+        with open(src, "wb") as f:
+            f.write(img_bytes)
+        env = dict(os.environ, LM_DARK_IN=src, LM_DARK_OUT=dst)
+        p = subprocess.run([POWERSHELL, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", _DARK_PS],
+                           capture_output=True, timeout=30, env=env, creationflags=NO_WINDOW)
+        verdict = (p.stdout or b"").decode("utf-8", "replace").strip().splitlines()
+        verdict = verdict[-1].strip() if verdict else ""
+        if p.returncode != 0:
+            return None
+        if verdict == "light":
+            return img_bytes, False
+        if verdict == "dark" and os.path.exists(dst):
+            with open(dst, "rb") as f:
+                return f.read(), True
+        return None
+    except Exception:
+        return None
+    finally:
+        try:
+            for n in os.listdir(tmp):
+                os.remove(os.path.join(tmp, n))
+            os.rmdir(tmp)
+        except Exception:
+            pass
+
+def dark_mode_preprocess(img_bytes):
+    """Dark-background captures are inverted to dark-on-white and, if narrower than 1400 px, enlarged 2x
+    before glm-ocr sees them, so dim footer glyphs and tiny periods survive. Light captures are passed
+    through byte-for-byte. Any failure falls back to the original picture."""
+    try:
+        r = _dark_mode_preprocess_gdi(img_bytes)
+        if r is not None:
+            return r
+        return _dark_mode_preprocess_stdlib(img_bytes)
+    except Exception:
+        return img_bytes, False
+
+
+_EQNUM = re.compile(r"^(?:\$)?\(\s*\d+(?:\.\d+)*[a-z]?\s*\)(?:\$)?$")
+
+def join_equation_numbers(text):
+    """A display equation's number printed at the right margin sometimes comes back on its own line
+    under the equation. Put such a lone "(1.3)" back on the end of the equation line above it."""
+    lines = text.split("\n")
+    out = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        if _EQNUM.match(line.strip()):
+            j = len(out) - 1
+            while j >= 0 and not out[j].strip():
+                j -= 1
+            if j >= 0:
+                prev = out[j].rstrip()
+                if prev.endswith("$$") and prev.strip() != "$$" and prev.count("$$") >= 2 and "\\tag" not in prev:
+                    num = line.strip()
+                    if num.startswith("$") and num.endswith("$"):
+                        num = num[1:-1].strip()
+                    del out[j + 1:]
+                    out[j] = prev + "  " + num
+                    i += 1
+                    continue
+        out.append(line)
+        i += 1
+    return "\n".join(out)
+
+def ocr_mixed(img_bytes):
+    import base64
+    st = mixed_status()
+    if not st["ok"]:
+        raise LookupError(st["message"])
+    t0 = time.time()
+    send_bytes, prepped = dark_mode_preprocess(img_bytes)
+    body = {"model": MIXED_MODEL, "stream": False, "keep_alive": "30m",
+            "messages": [{"role": "user", "content": MIXED_PROMPT, "images": [base64.b64encode(send_bytes).decode("ascii")]}],
+            "options": {"temperature": 0, "num_ctx": 8192}}
+    try:
+        r = ollama_json("/api/chat", body, 600)
+    except Exception as e:
+        raise RuntimeError("Ollama couldn't read the picture: " + str(e)[:200])
+    raw = ((r.get("message") or {}).get("content")) or ""
+    text = join_equation_numbers(clean_mixed(raw))
+    if not text:
+        raise ValueError("The model returned no text.")
+    return {"text": text, "raw": raw, "model": MIXED_MODEL, "seconds": round(time.time() - t0, 2), "darkModePreprocessed": prepped}
 
 def main():
     for port in PORTS:

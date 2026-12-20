@@ -6,7 +6,7 @@ try {
   $d = Split-Path -Parent $MyInvocation.MyCommand.Path
   $server = Join-Path $d 'LinguaMathematica-server.py'
   if (-not (Test-Path -LiteralPath $server)) { exit 0 }
-  $want = '1.5.0'
+  $want = '1.5.1'
   $ports = @(17841)
 
   function Get-Helper($port) {

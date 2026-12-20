@@ -1,4 +1,4 @@
-Lingua Mathematica v1.5.0
+Lingua Mathematica v1.5.1
 =======================
 
 Four-way converter between LaTeX, KaTeX, Unicode (plain-text math) and MathML.
@@ -86,6 +86,24 @@ Image -> LaTeX (v1.4)
   Licences: Pix2Text MFR-1.5 (MIT, Breezedeus), KV-cache decoder export (MIT, strangelab),
   ONNX Runtime Web (MIT, Microsoft), recognition loop adapted from pix2text-mfr-web (MIT, Mapaor).
   See models\NOTICE.txt.
+
+New in v1.5.1
+  Mixed prose + LaTeX -> Unicode: text that mixes English prose with delimited math ($...$, $$...$$,
+  \(...\), \[...\] and equation environments) keeps the prose as written, including spacing,
+  line breaks, punctuation and currency amounts such as $50; only the math is turned into Unicode.
+  Formulas with no prose are converted exactly as before.
+  Mixed prose + math (Ollama glm-ocr): a new choice in the Engine menu under the Image -> LaTeX panel.
+  The picture goes to the local helper (/api/ocr-mixed), which asks a local Ollama model, glm-ocr,
+  to transcribe the English text and the math together. The transcription (prose with $...$ math)
+  goes into the input box, and Convert to is set to Unicode. Needs Ollama running on this computer
+  with the model installed (ollama pull glm-ocr). Nothing is uploaded.
+  Dark-mode screenshots: before the mixed reader sees a picture, the helper checks the brightness of
+  its border. A dark-background screenshot is inverted to dark text on white and enlarged 2x
+  (Windows System.Drawing, or a pure-Python fallback); light screenshots are passed through unchanged.
+  An equation number such as (1.3) that the reader puts on its own line under a one-line display
+  equation is moved back onto the end of that equation.
+  Fixes: the previews, the MathML panel and Open in Word handle mixed prose + math, and the column
+  specification of \begin{array}{cc} (or tabular) is no longer read as content.
 
 New in v1.5.0
   Paste image: clicking Paste image did nothing useful in the app window, because Chrome refuses

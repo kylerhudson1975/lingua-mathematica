@@ -488,6 +488,7 @@
 
   async function recognize(blob, onStatus) {
     const cfg = readEngineSettings();
+    if (cfg.engine === "mixed") return recognizeMixed(blob, onStatus);
     if (cfg.engine === "local") return recognizeLocal(blob, onStatus, cfg);
     const r = await recognizeBuiltin(blob, onStatus);
     r.engine = "builtin";
@@ -560,7 +561,7 @@
   function readEngineSettings() {
     let s = {};
     try { s = JSON.parse(localStorage.getItem(ENGINE_KEY) || "{}") || {}; } catch (e) { s = {}; }
-    return { engine: s.engine === "local" ? "local" : "builtin",
+    return { engine: s.engine === "local" ? "local" : s.engine === "mixed" ? "mixed" : "builtin",
       url: typeof s.url === "string" && s.url.trim() ? s.url.trim() : VLM_DEFAULTS.url,
       model: typeof s.model === "string" ? s.model.trim() : "" };
   }
@@ -658,6 +659,30 @@
     return { raw, latex: cleaned, lineMode: false, engine: "local:" + cfg.model, seconds: (performance.now() - t0) / 1000, inverted };
   }
 
+  // ---------- v1.5.1: mixed prose + math via the local helper, which asks Ollama (glm-ocr) ----------
+  const MIXED_STATUS = "Mixed prose + math: reads English text and math offline with Ollama (glm-ocr). The text goes into the input box, and the output shows Unicode.";
+  function mixedError(code, msg) { const e = new Error(msg); e.code = code; return e; }
+  async function recognizeMixed(blob, onStatus) {
+    const t0 = performance.now();
+    if (!window.LMHelper) throw mixedError("MIXED_HELPER", "The Lingua Mathematica helper isn't available. Start Lingua Mathematica with its shortcut.");
+    const base = await window.LMHelper.find();
+    if (!base) throw mixedError("MIXED_HELPER", "The Lingua Mathematica helper isn't running. Close this window and start Lingua Mathematica again with its shortcut.");
+    onStatus("Checking the local Ollama model…");
+    let st = null;
+    try { const sr = await window.LMHelper.fetch(base + "/api/ocr-mixed/status", {}, 10000); st = await sr.json(); }
+    catch (e) { st = null; }
+    if (!st) throw mixedError("MIXED_HELPER", "Couldn't ask the Lingua Mathematica helper about Ollama.");
+    if (!st.ok) throw mixedError("MIXED_OLLAMA", st.message || "Ollama isn't ready.");
+    onStatus("Reading prose and math with Ollama (" + (st.model || "glm-ocr") + ")… the first read can take a minute while the model loads.");
+    let res;
+    try {
+      res = await window.LMHelper.fetch(base + "/api/ocr-mixed", { method: "POST", headers: { "Content-Type": blob.type || "image/png" }, body: blob }, 600000);
+    } catch (e) { throw mixedError("MIXED_OLLAMA", "The mixed reader didn't answer: " + (e && e.message ? e.message : e)); }
+    let j = {}; try { j = await res.json(); } catch (e) { j = {}; }
+    if (!res.ok || !j.ok) throw mixedError("MIXED_OLLAMA", j.message || ("The mixed reader answered " + res.status + "."));
+    return { raw: j.raw || j.text, latex: j.text, lineMode: false, engine: "mixed", model: j.model, seconds: (performance.now() - t0) / 1000, inverted: false };
+  }
+
   // ---------- the Image -> LaTeX panel ----------
   function wire() {
     const $ = id => document.getElementById(id);
@@ -674,9 +699,9 @@
       const cfg = readEngineSettings();
       engSel.value = cfg.engine; vlmUrl.value = cfg.url; vlmModel.value = cfg.model;
       const showBox = () => { vlmBox.hidden = engSel.value !== "local"; };
-      const save = () => writeEngineSettings({ engine: engSel.value === "local" ? "local" : "builtin", url: vlmUrl.value.trim() || VLM_DEFAULTS.url, model: vlmModel.value.trim() });
+      const save = () => writeEngineSettings({ engine: engSel.value === "local" ? "local" : engSel.value === "mixed" ? "mixed" : "builtin", url: vlmUrl.value.trim() || VLM_DEFAULTS.url, model: vlmModel.value.trim() });
       showBox();
-      engSel.addEventListener("change", () => { showBox(); save(); setStatus(engSel.value === "local" ? "Local vision model selected. Drop or paste a picture to read it with " + (vlmModel.value.trim() || "the model you choose below") + "." : DEFAULT_STATUS, ""); });
+      engSel.addEventListener("change", () => { showBox(); save(); setStatus(engSel.value === "mixed" ? MIXED_STATUS : engSel.value === "local" ? "Local vision model selected. Drop or paste a picture to read it with " + (vlmModel.value.trim() || "the model you choose below") + "." : DEFAULT_STATUS, ""); });
       [vlmUrl, vlmModel].forEach(el => el.addEventListener("change", save));
       $("imgVlmOllama").addEventListener("click", () => { vlmUrl.value = "http://localhost:11434/v1"; save(); });
       $("imgVlmLmstudio").addEventListener("click", () => { vlmUrl.value = "http://localhost:1234/v1"; save(); });
@@ -720,14 +745,16 @@
         const srcFmt = $("srcFmt"), input = $("input");
         srcFmt.value = "latex";
         input.value = r.latex;
+        if (r.engine === "mixed") { const tf = $("tgtFmt"); if (tf) tf.value = "unicode"; }
         if (window.__mcRun) window.__mcRun(); else input.dispatchEvent(new Event("input"));
-        setStatus("Done in " + r.seconds.toFixed(1) + " s" + (r.engine && r.engine.indexOf("local:") === 0 ? " with " + r.engine.slice(6) : "") + (r.inverted ? " (dark background inverted)" : "") + ". The LaTeX is in the input box.", "ok");
+        setStatus("Done in " + r.seconds.toFixed(1) + " s" + (r.engine && r.engine.indexOf("local:") === 0 ? " with " + r.engine.slice(6) : r.engine === "mixed" ? " with Ollama " + (r.model || "glm-ocr") : "") + (r.inverted ? " (dark background inverted)" : "") + (r.engine === "mixed" ? ". The prose and LaTeX are in the input box, and the Unicode is in the output box." : ". The LaTeX is in the input box."), "ok");
         window.__lmLastOCR = r;
       } catch (e) {
         if (myJob !== job) return;
         const code = e && (e.code || e.message);
         if (code === "NOT_INSTALLED") setStatus("The image add-on isn't installed, or the app wasn't opened with the Lingua Mathematica shortcut. The add-on is the models folder next to index.html. Everything else works without it.", "bad");
         else if (/^VLM_/.test(String(code))) setStatus(e.message, "bad");
+        else if (/^MIXED_/.test(String(code))) setStatus(e.message, "bad");
         else if (code === "NO_INK") setStatus("I couldn't find a formula in that picture.", "bad");
         else if (code === "BAD_IMAGE") setStatus("That picture couldn't be opened. Try PNG or JPG.", "bad");
         else if (location.protocol === "file:" && /missing|Failed to fetch|import/i.test(String(e && e.message))) setStatus("The image model couldn't load from this folder. Start the app with the Lingua Mathematica shortcut (it allows local files).", "bad");

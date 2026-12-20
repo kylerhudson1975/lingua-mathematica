@@ -377,6 +377,21 @@
 
   Parser.prototype.parseEnv = function () {
     const name = this.readEnvName();
+    // v1.5.1: array/tabular take a column spec {cc}; it used to be read as content ("{cc}" -> "cc")
+    if (/^(array|tabular\*?)$/.test(name)) {
+      let k = this.i;
+      while (this.toks[k] && this.toks[k].t === "open") {
+        let depth = 0, j = k;
+        for (; j < this.toks.length; j++) {
+          if (this.toks[j].t === "open") depth++;
+          else if (this.toks[j].t === "close") { depth--; if (depth === 0) break; }
+        }
+        if (j >= this.toks.length) break;
+        const spec = this.toks.slice(k + 1, j);
+        if (depth === 0 && spec.length && spec.every(t => t.t === "char" && /[lcr|:@!<>{}pbm.]/.test(t.v) || t.t === "open" || t.t === "close")) { this.i = j + 1; k = this.i; continue; }
+        break;
+      }
+    }
     const rows = [[[]]];
     while (this.i < this.toks.length) {
       const tk = this.peek();
@@ -1832,6 +1847,13 @@
   }
   // MathML for the preview panel, built from whatever the input is (through the LaTeX hub).
   function mathmlForPreview(input, source, libs, annotate) {
+    if (source === "latex" || source === "katex") {
+      const mx = analyzeMixed(String(input || ""));
+      if (mx.mixed) {
+        const r = mixedMathML(mx.segs, libs, { annotate: annotate });
+        return { text: prettyMathML(r.text), warnings: r.warnings, latex: mixedPreviewLatex(mx.segs) };
+      }
+    }
     const hub = toHub(input, source, libs);
     const r = latexToMathML(hub.latex, libs, { annotate: annotate });
     return { text: prettyMathML(r.text), warnings: hub.warnings.concat(r.warnings), latex: hub.latex };
@@ -2104,6 +2126,207 @@
     return { latex: latex, warnings: warnings };
   }
 
+  // ------------------------------------------------------------------
+  // v1.5.1: mixed English prose + delimited LaTeX -> Unicode.
+  // Prose outside $...$, $$...$$, \(...\), \[...\] and equation environments is kept verbatim;
+  // only the math spans go through latexToUnicode(). Pure formulas take exactly the old path.
+  // ------------------------------------------------------------------
+  var MX_BS = String.fromCharCode(92);
+
+  function mxEscaped(s, i) {            // is s[i] preceded by an odd number of backslashes?
+    let n = 0;
+    for (let j = i - 1; j >= 0 && s[j] === MX_BS; j--) n++;
+    return n % 2 === 1;
+  }
+  function mxFindDollarClose(s, from) {
+    for (let j = from; j < s.length; j++) {
+      if (s[j] === "\n" && s[j + 1] === "\n") return -1;   // inline math does not cross a blank line
+      if (s[j] === "$" && !mxEscaped(s, j)) {
+        if (s[j + 1] === "$") { j++; continue; }          // $$ is not an inline closer
+        return j;
+      }
+    }
+    return -1;
+  }
+  function mxFindClose(s, from, close) {
+    for (let j = from; j < s.length; j++) {
+      if (s.startsWith(close, j) && !mxEscaped(s, j)) return j;
+    }
+    return -1;
+  }
+  function mxLooksLikeProse(inner) {
+    // "$5 and $10": a $ followed by a digit, whose span up to the next $ holds a plain word
+    return !inner.includes(MX_BS) && !/[\^_=+{}\/]/.test(inner) && /(^|\s)[A-Za-z]{2,}(?=\s|$)/.test(inner);
+  }
+
+  function splitMixed(src) {
+    const s = String(src || "");
+    const segs = [];
+    let prose = "";
+    const flush = () => { if (prose) { segs.push({ type: "prose", text: prose }); prose = ""; } };
+    let i = 0;
+    while (i < s.length) {
+      const c = s[i];
+      if (c === MX_BS) {
+        const two = s.substr(i, 2);
+        if (two === MX_BS + "(" || two === MX_BS + "[") {
+          const close = two === MX_BS + "(" ? MX_BS + ")" : MX_BS + "]";
+          const j = mxFindClose(s, i + 2, close);
+          if (j >= 0) {
+            flush();
+            segs.push({ type: "math", text: s.slice(i + 2, j), display: two === MX_BS + "[", open: two, close: close });
+            i = j + 2; continue;
+          }
+        } else if (s.startsWith(MX_BS + "begin{", i)) {
+          const m = /^\\begin\{(equation\*?|displaymath)\}/.exec(s.slice(i));
+          if (m) {
+            const close = MX_BS + "end{" + m[1] + "}";
+            const j = mxFindClose(s, i + m[0].length, close);
+            if (j >= 0) {
+              flush();
+              segs.push({ type: "math", text: s.slice(i + m[0].length, j), display: true, open: m[0], close: close });
+              i = j + close.length; continue;
+            }
+          }
+        }
+        // escaped character (including \$) or ordinary command: keep both characters together
+        prose += s.substr(i, 2); i += 2; continue;
+      }
+      if (c === "$") {
+        if (s[i + 1] === "$") {
+          const j = mxFindClose(s, i + 2, "$$");
+          if (j >= 0) {
+            flush();
+            segs.push({ type: "math", text: s.slice(i + 2, j), display: true, open: "$$", close: "$$" });
+            i = j + 2; continue;
+          }
+          prose += "$$"; i += 2; continue;
+        }
+        const j = mxFindDollarClose(s, i + 1);
+        if (j > i + 1) {
+          const inner = s.slice(i + 1, j);
+          const currency = /[0-9]/.test(s[i + 1] || "") && (/[0-9]/.test(s[j + 1] || "") || mxLooksLikeProse(inner));
+          if (!currency && inner.trim()) {
+            flush();
+            segs.push({ type: "math", text: inner, display: false, open: "$", close: "$" });
+            i = j + 1; continue;
+          }
+        }
+        prose += "$"; i++; continue;     // unclosed $ (currency such as $50) or currency pair
+      }
+      prose += c; i++;
+    }
+    flush();
+    return segs;
+  }
+
+  function proseToText(p) {
+    let t = p.replace(/\r\n?/g, "\n");
+    t = t.replace(/\\([$%&#_{}])/g, "$1");
+    t = t.replace(/\\ /g, " ").replace(/~/g, " ");
+    t = t.replace(/\\textbackslash\{\}/g, MX_BS).replace(/\\textbackslash(?![A-Za-z])/g, MX_BS);
+    t = t.replace(/---/g, "\u2014").replace(/--/g, "\u2013");
+    t = t.replace(/``/g, "\u201C").replace(/''/g, "\u201D");
+    return t;
+  }
+
+  // Mixed only when math delimiters enclose math AND there is real prose outside them.
+  function analyzeMixed(src) {
+    const segs = splitMixed(src);
+    const maths = segs.filter(g => g.type === "math");
+    if (!maths.length) return { mixed: false, segs: segs };
+    const outside = segs.filter(g => g.type === "prose").map(g => g.text).join("");
+    if (!outside.trim()) return { mixed: false, segs: segs };
+    return { mixed: true, segs: segs };
+  }
+
+  function mixedToUnicode(segs) {
+    const warnings = [];
+    const out = [];
+    for (let k = 0; k < segs.length; k++) {
+      const g = segs[k];
+      if (g.type === "prose") { out.push({ type: "prose", text: proseToText(g.text) }); continue; }
+      const r = latexToUnicode(g.text);
+      for (const w of r.warnings) if (!warnings.includes(w)) warnings.push(w);
+      out.push({ type: "math", text: r.text, display: g.display });
+    }
+    let s = "";
+    for (let k = 0; k < out.length; k++) {
+      const g = out[k];
+      if (g.type === "math" && g.display) {
+        s = s.replace(/[ \t]+$/, "");
+        if (s && !s.endsWith("\n")) s += "\n";
+        s += g.text;
+        const nx = out[k + 1];
+        if (nx && !(nx.type === "prose" && /^\s*\n/.test(nx.text))) s += "\n";
+        continue;
+      }
+      let t = g.text;
+      if (g.type === "prose" && k > 0 && out[k - 1].type === "math" && out[k - 1].display) t = t.replace(/^[ \t]+/, "").replace(/^(?:\$[0-9][0-9.,]*[ \t]+)+/, "");
+      s += t;
+    }
+    s = s.replace(/[ \t]+\n/g, "\n").replace(/^\n+/, "").replace(/\s+$/, "");
+    return { text: s, warnings: warnings };
+  }
+
+  // LaTeX that renders mixed content: prose as \text{}, math as-is
+  function mixedPreviewLatex(segs) {
+    const parts = [];
+    segs.forEach(g => {
+      if (g.type === "math") {
+        const t = g.text.trim();
+        parts.push(g.display ? "\\displaystyle " + t : t);
+      } else {
+        let p = proseToText(g.text);
+        if (!p) return;
+        const paras = p.split(/\n[ \t]*\n+/);
+        paras.forEach((para, pi) => {
+          if (pi > 0) parts.push("\\\\[0.6em]");
+          const lines = para.split("\n");
+          lines.forEach((ln, li) => {
+            if (li > 0) parts.push("\\\\");
+            const lead = /^\s/.test(ln) ? "\\ " : "", trail = /\s$/.test(ln) && ln.trim() ? "\\ " : "";
+            const body = ln.trim();
+            if (body) parts.push(lead + "\\text{" + body.replace(/([\\{}#$%&_^])/g, (m) => m === MX_BS ? MX_BS + "textbackslash{}" : MX_BS + m) + "}" + trail);
+          });
+        });
+      }
+    });
+    return "\\begin{gathered}" + parts.join(" ") + "\\end{gathered}";
+  }
+
+  // v1.5.1: MathML for mixed prose + math: one <math> holding prose as <mtext> and each math span converted
+  function mixedMathML(segs, libs, opts) {
+    const warnings = [];
+    const rows = [];
+    let row = [];
+    const esc = t => t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+    const endRow = () => { rows.push(row); row = []; };
+    segs.forEach(g => {
+      if (g.type === "math") {
+        try {
+          const m = latexToMathML(g.text.trim(), libs, opts || {});
+          (m.warnings || []).forEach(w => { if (!warnings.includes(w)) warnings.push(w); });
+          let inner = m.text.replace(/^\s*<math[^>]*>/, "").replace(/<\/math>\s*$/, "");
+          if (opts && opts.annotate === false) inner = inner.replace(/<annotation[\s\S]*?<\/annotation>/g, "").replace(/<semantics>\s*(<mrow>)?/, "$1").replace(/(<\/mrow>)?\s*<\/semantics>/, "$1");
+          if (g.display) {
+            if (row.length) endRow();
+            rows.push(['<mstyle displaystyle="true">' + inner + "</mstyle>"]);
+          } else row.push(inner);
+        } catch (e) { row.push("<mtext>" + esc(g.text) + "</mtext>"); }
+        return;
+      }
+      const lines = proseToText(g.text).replace(/\r\n?/g, "\n").split("\n");
+      lines.forEach((ln, i) => {
+        if (i > 0) endRow();
+        if (ln.trim()) row.push('<mtext xml:space="preserve">' + esc(ln).replace(/^ +| +$/g, m => "\u00A0".repeat(m.length)) + "</mtext>");
+      });
+    });
+    if (row.length) endRow();
+    const body = rows.map(r => "<mtr><mtd>" + (r.length ? r.join("") : "<mspace/>") + "</mtd></mtr>").join("");
+    return { text: '<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mtable columnalign="left">' + body + "</mtable></math>", warnings: warnings };
+  }
+
   function convert(input, source, target, libs, opts) {
     opts = opts || {};
     const hub = toHub(input, source, libs);
@@ -2130,10 +2353,27 @@
       }
     } catch (e) { error = e.message; }
     let previewLatex = latex;
+    let mixed = false;
+    if (source === "latex" || source === "katex") {
+      const mx = analyzeMixed(String(input || ""));
+      if (mx.mixed) {
+        mixed = true;
+        if (target === "unicode" && !error) {
+          const r = mixedToUnicode(mx.segs);
+          output = r.text;
+          for (const w of r.warnings) if (!warnings.includes(w)) warnings.push(w);
+        }
+        previewLatex = mixedPreviewLatex(mx.segs);
+      } else if (!mx.segs.some(g => g.type === "math") && (String(input || "").includes("\\$") || /\$[0-9]/.test(String(input || ""))) && /[A-Za-z]{2,}\s+[A-Za-z]{2,}/.test(String(input || ""))) {
+        mixed = true;
+        if (target === "unicode" && !error) output = proseToText(String(input || "")).replace(/\r\n?/g, "\n").trim();
+        previewLatex = mixedPreviewLatex(mx.segs);
+      }
+    }
     let previewError = null;
     try { libs.katex.renderToString(previewLatex, { throwOnError: true }); }
     catch (e) { previewError = e.message; }
-    return { output: output, latex: latex, warnings: warnings, error: error, previewLatex: previewLatex, previewError: previewError };
+    return { output: output, latex: latex, warnings: warnings, error: error, previewLatex: previewLatex, previewError: previewError, mixed: mixed };
   }
 
   return {
@@ -2145,6 +2385,8 @@
     latexToMathML: latexToMathML,
     mathmlToLatex: mathmlToLatex,
     prettyMathML: prettyMathML,
-    mathmlForPreview: mathmlForPreview
+    mathmlForPreview: mathmlForPreview,
+    splitMixed: splitMixed,
+    analyzeMixed: analyzeMixed
   };
 });
