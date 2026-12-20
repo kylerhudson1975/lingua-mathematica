@@ -4,9 +4,9 @@
 
 **Offline four-way math converter: LaTeX ⇄ KaTeX ⇄ Unicode ⇄ MathML**
 
-Version 1.4.1 · by Kyle R. Hudson
+Version 1.5.0 · by Kyle R. Hudson
 
-![Lingua Mathematica v1.4.1 after reading the Scale-Dependent Geometry geodesics from a screenshot with Image → LaTeX, converted to Unicode, with the KaTeX preview](docs/screenshot.png)
+![Lingua Mathematica v1.4.3 after reading the Scale-Dependent Geometry geodesics from a screenshot with Image → LaTeX, converted to Unicode, with the KaTeX preview](docs/screenshot.png)
 
 ## What it does
 
@@ -23,6 +23,7 @@ Lingua Mathematica converts mathematical notation between four formats, in any d
 - **LaTeX is the hub.** Every input is converted to LaTeX first, then from LaTeX to the format you choose.
 - **Live preview.** The input and the output converted back are both rendered with KaTeX, so you can check the round trip at a glance.
 - **MathML preview with copy.** A MathML panel shows the formula rendered by the browser's own MathML engine next to the MathML code, with a **Copy MathML** button.
+- **Open in Word (v1.5.0, Windows).** An **Open in Word** button next to **Copy MathML** turns the current MathML into a Word document with Microsoft Office's own MathML converter and opens it in Microsoft Word. Documents are saved in `word-exports/` inside the app folder.
 - **Word paste.** With *include LaTeX annotation* on (the default), the MathML carries the original LaTeX, which Word and other programs use. Copy the MathML and paste it into Word to get an editable equation.
 - **Vertical spacing kept.** Blank spacer rows between equations are preserved as vertical space instead of being dropped.
 - **Stress tests.** A dropdown of 44 hard formulas, from Maxwell's equations to Kyle's Scale-Dependent Geometry geodesics, loads them as LaTeX → Unicode.
@@ -34,7 +35,7 @@ The **Image → LaTeX** panel near the top reads a picture of a printed formula 
 
 Ways to give it a picture:
 
-- **Screenshot:** press **Win+Shift+S**, select the formula, then press **Ctrl+V** anywhere in the app, or click **Paste image**.
+- **Screenshot:** press **Win+Shift+S**, select the formula, then press **Ctrl+V** anywhere in the app, or click **Paste image**. Since v1.5.0, **Paste image** reads the Windows clipboard through the local helper, because Chrome blocks the page from reading clipboard pictures in the app window.
 - **Drag and drop** a PNG, JPG, JPEG, WebP or BMP file onto the panel.
 - **Choose file…** to open a picture from disk.
 
@@ -67,6 +68,7 @@ Download the zip from the [latest release](https://github.com/kylerhudson1975/li
 | `imageocr.js` | Image → LaTeX reader (v1.4) |
 | `models/` | Image → LaTeX model and ONNX Runtime Web (full release zip only) |
 | `LinguaMathematica.vbs` | Windows launcher (Chrome app mode); uses its own folder, so it works from anywhere |
+| `LinguaMathematica-server.py`, `LinguaMathematica-helper.ps1` | Local helper (v1.5.0) for **Paste image** and **Open in Word**, started hidden by the launcher; listens on 127.0.0.1 only |
 | `lingua-mathematica.ico`, `.svg`, `-logo.png` | Icon and logo |
 | `vendor/` | Bundled libraries and their licenses |
 | `README.txt` | Plain-text notes, including version history |

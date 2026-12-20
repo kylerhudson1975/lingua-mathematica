@@ -8,7 +8,7 @@
 <link rel="icon" type="image/svg+xml" href="lingua-mathematica.svg">
 <link rel="stylesheet" href="vendor/katex.min.css">
 <style>
-  /* Lingua Mathematica v1.4.1 - palette from the SRT Translator artwork */
+  /* Lingua Mathematica v1.4.3 - palette from the SRT Translator artwork */
   :root {
     --bg: #0C0B1E; --bg2: #102565; --panel: #151830; --panel2: #1B1F3D; --field: #10122A;
     --ink: #ECF0FF; --muted: #B4C0EE; --line: #48558F;
@@ -92,6 +92,14 @@
     font-size: 20px; line-height: 1.4; font-family: "Cascadia Mono", Consolas, "Courier New", monospace; background: #0E1026; color: var(--ink); flex: 1; }
   #copyMmlBtn { font-size: 19px; padding: 8px 18px; }
   #copyMmlBtn.done { background: #6E2A99; border-color: #DF8DFF; color: #fff; }
+  /* v1.5.0: Open in Word */
+  #openWordBtn { font-size: 19px; padding: 8px 18px; }
+  #openWordBtn.done { background: #6E2A99; border-color: #DF8DFF; color: #fff; }
+  button:disabled { opacity: 0.5; cursor: default; }
+  .word-status { font-size: 16px; color: var(--muted); margin-top: 6px; min-height: 22px; overflow-wrap: anywhere; }
+  .word-status.work { color: #DF8DFF; }
+  .word-status.ok { color: #9CE6B4; }
+  .word-status.bad { color: #FF9CC2; }
   .mml-opt { display: flex; align-items: center; gap: 8px; font-size: 17px; color: var(--ink); }
   .mml-opt input { width: 22px; height: 22px; }
   ::selection { background: #6E2A99; color: #fff; }
@@ -113,6 +121,17 @@
   .img-status.work { color: #DF8DFF; }
   .img-status.ok { color: #9CE6B4; }
   .img-status.bad { color: #FF9CC2; }
+  /* v1.4.4: show formulas left-aligned in the previews instead of centred */
+  #preview .katex-display, #previewOut .katex-display, #preview .katex-display > .katex, #previewOut .katex-display > .katex { text-align: left; margin-left: 0; margin-right: 0; }
+  /* v1.4.4: optional local vision model settings */
+  .img-engine { flex-basis: 100%; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 18px; }
+  .img-engine label { display: inline-flex; align-items: center; gap: 8px; }
+  .img-engine select, .img-engine input[type=text] { font: inherit; font-size: 18px; color: var(--ink); background: var(--field); border: 2px solid var(--line); border-radius: 8px; padding: 4px 8px; }
+  .img-engine input[type=text] { width: 260px; }
+  .img-vlm { flex-basis: 100%; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 18px; padding: 8px 0 2px; }
+  .img-vlm[hidden] { display: none; }
+  .img-vlm-note { flex-basis: 100%; color: var(--muted); font-size: 17px; }
+  .img-vlm-models { font: inherit; font-size: 18px; color: var(--ink); background: var(--field); border: 2px solid var(--line); border-radius: 8px; padding: 4px 8px; max-width: 320px; }
 </style>
 </head>
 <body>
@@ -120,7 +139,7 @@
   <img class="logo" src="lingua-mathematica-logo.png" alt="" width="52" height="52">
   <h1>Lingua Mathematica</h1>
   <span class="sub">LaTeX &#8646; KaTeX &#8646; Unicode &#8646; MathML</span>
-  <span class="ver">v1.4.1 &middot; offline</span>
+  <span class="ver">v1.5.0 &middot; offline</span>
 </header>
 
 <div class="controls">
@@ -161,6 +180,23 @@
   <button id="imgFileBtn" title="Open a PNG, JPG, WebP or BMP file">Choose file&hellip;</button>
   <input type="file" id="imgFile" accept=".png,.jpg,.jpeg,.webp,.bmp,image/png,image/jpeg,image/webp,image/bmp" hidden>
   <div class="img-status" id="imgStatus" aria-live="polite">Reads printed formulas offline. The result goes into the input box as LaTeX.</div>
+  <div class="img-engine">
+    <label for="imgEngine">Engine:
+      <select id="imgEngine" title="Which program reads the picture">
+        <option value="builtin">Built-in (Pix2Text MFR-1.5, offline)</option>
+        <option value="local">Local vision model (Ollama / LM Studio)</option>
+      </select>
+    </label>
+  </div>
+  <div class="img-vlm" id="imgVlm" hidden>
+    <button type="button" class="small" id="imgVlmOllama" title="Use Ollama's address">Ollama</button>
+    <button type="button" class="small" id="imgVlmLmstudio" title="Use LM Studio's address">LM Studio</button>
+    <label for="imgVlmUrl">Base URL: <input type="text" id="imgVlmUrl" spellcheck="false" value="http://localhost:11434/v1"></label>
+    <label for="imgVlmModel">Model: <input type="text" id="imgVlmModel" spellcheck="false" placeholder="e.g. qwen2.5vl"></label>
+    <button type="button" class="small" id="imgVlmFetch" title="Ask the local server which models it has">Fetch models</button>
+    <select id="imgVlmModels" class="img-vlm-models" hidden aria-label="Models on the local server"></select>
+    <div class="img-vlm-note">Optional. Sends the picture only to the local address above, never to the internet. The server must allow requests from this app (Ollama: set OLLAMA_ORIGINS to *; LM Studio: turn on CORS in the server settings). Nothing extra is installed.</div>
+  </div>
 </section>
 
 <main>
@@ -210,8 +246,10 @@
           <span class="lbl">MathML code</span>
           <label class="mml-opt" title="Adds the original LaTeX inside the MathML; Word and other programs use it"><input type="checkbox" id="mmlAnnotChk" checked> include LaTeX annotation</label>
           <button id="copyMmlBtn" class="primary" title="Copy the MathML code">Copy MathML</button>
+          <button id="openWordBtn" title="Make a Word document from this MathML and open it in Microsoft Word">Open in Word</button>
         </div>
         <textarea id="mmlCode" spellcheck="false" readonly aria-label="MathML code"></textarea>
+        <div class="word-status" id="wordStatus" aria-live="polite"></div>
       </div>
     </div>
   </details>
@@ -233,9 +271,9 @@
 <script src="vendor/katex.min.js"></script>
 <script src="vendor/temml.min.js"></script>
 <script src="vendor/mathml-to-latex.min.js"></script>
-<script src="stress-examples.js"></script>
-<script src="converter.js"></script>
-<script src="ui.js"></script>
-<script src="imageocr.js"></script>
+<script src="stress-examples.js?v=1.5.0"></script>
+<script src="converter.js?v=1.5.0"></script>
+<script src="ui.js?v=1.5.0"></script>
+<script src="imageocr.js?v=1.5.0"></script>
 </body>
 </html>

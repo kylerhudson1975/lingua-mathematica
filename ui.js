@@ -92,10 +92,10 @@
   // MathML panel: always built from the current input, whatever the formats are.
   function updateMathML() {
     const box = $("mmlRender"), code = $("mmlCode");
-    if (!input.value.trim()) { box.textContent = ""; code.value = ""; return; }
+    if (!input.value.trim()) { box.textContent = ""; code.value = ""; updateWordBtn(); return; }
     let m;
     try { m = MathConverter.mathmlForPreview(input.value, srcFmt.value, libs, $("mmlAnnotChk").checked); }
-    catch (e) { box.textContent = "Can't build MathML: " + e.message; code.value = ""; return; }
+    catch (e) { box.textContent = "Can't build MathML: " + e.message; code.value = ""; updateWordBtn(); return; }
     code.value = m.text || "";
     box.innerHTML = "";
     try {
@@ -110,6 +110,7 @@
       sp.textContent = "Can't render MathML: " + e.message;
       box.appendChild(sp);
     }
+    updateWordBtn();
   }
   $("mmlAnnotChk").addEventListener("change", run);
   $("mathmlPanel").addEventListener("toggle", save);
@@ -193,6 +194,76 @@
     if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "s") { e.preventDefault(); $("swapBtn").click(); }
     if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === "c") { e.preventDefault(); copyText(output.value, "Output"); }
   });
+
+
+  // v1.5.0: the local helper (LinguaMathematica-server.py), started hidden by the Lingua Mathematica shortcut.
+  // It listens on 127.0.0.1, ports 17841-17850. Used by Paste image and Open in Word.
+  window.LMHelper = (function () {
+    const PORTS = [17841];
+    let known = null;
+    function fetchT(url, opts, ms) {
+      const ctl = typeof AbortController !== "undefined" ? new AbortController() : null;
+      const t = ctl ? setTimeout(() => ctl.abort(), ms || 5000) : null;
+      return fetch(url, Object.assign({ cache: "no-store" }, opts || {}, ctl ? { signal: ctl.signal } : {})).finally(() => { if (t) clearTimeout(t); });
+    }
+    async function probe(port) {
+      try {
+        const r = await fetchT("http://127.0.0.1:" + port + "/api/ping", {}, 1500);
+        if (!r.ok) return null;
+        const j = await r.json();
+        return j && j.app === "Lingua Mathematica helper" ? "http://127.0.0.1:" + port : null;
+      } catch (e) { return null; }
+    }
+    async function find(force) {
+      if (known && !force) { const ok = await probe(Number(known.split(":").pop())); if (ok) return known; known = null; }
+      // one fixed port: probing other ports would log "connection refused" in the console
+      const hits = [await probe(PORTS[0])];
+      known = hits.find(Boolean) || null;
+      return known;
+    }
+    return { find, fetch: fetchT };
+  })();
+
+  // v1.5.0: Open in Word. Sends the MathML to the local helper, which turns it into a Word document
+  // (Office's MML2OMML.XSL), saves it in Lingua Mathematica\word-exports and opens it in Word.
+  function updateWordBtn() {
+    const b = $("openWordBtn"); if (!b) return;
+    b.disabled = !$("mmlCode").value.trim();
+  }
+  if ($("openWordBtn")) {
+    $("openWordBtn").addEventListener("click", async () => {
+      const b = $("openWordBtn"), st = $("wordStatus");
+      const say = (msg, kind) => { st.textContent = msg; st.className = "word-status" + (kind ? " " + kind : ""); };
+      const mml = $("mmlCode").value.trim();
+      if (!mml) { say("There's no equation to open. Type or paste a formula first.", "bad"); return; }
+      b.disabled = true;
+      const label = b.textContent; b.textContent = "Opening\u2026";
+      say("Making the Word document\u2026", "work");
+      try {
+        const base = await window.LMHelper.find();
+        if (!base) {
+          say("The Lingua Mathematica helper isn't running. Close this window and start Lingua Mathematica again with its shortcut.", "bad");
+          return;
+        }
+        const res = await window.LMHelper.fetch(base + "/api/open-in-word", {
+          method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ mathml: mml })
+        }, 90000);
+        let j = {}; try { j = await res.json(); } catch (e) { j = {}; }
+        if (res.ok && j.ok) {
+          say("Opened in Word: " + j.path, "ok");
+          b.textContent = "Opened!"; b.classList.add("done");
+          setTimeout(() => { b.textContent = label; b.classList.remove("done"); }, 1600);
+        } else {
+          say(j.message || ("Couldn't open it in Word (helper answered " + res.status + ")."), "bad");
+        }
+      } catch (e) {
+        say("Couldn't reach the Lingua Mathematica helper: " + (e && e.message ? e.message : e), "bad");
+      } finally {
+        if (b.textContent === "Opening\u2026") b.textContent = label;
+        updateWordBtn();
+      }
+    });
+  }
 
   window.__mcRun = run;
   window.__mcExample = EXAMPLE;

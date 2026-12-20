@@ -280,14 +280,14 @@
             break;
           }
           const d = this.readDelim();
-          node = { type: "delim", v: d };
+          node = { type: "delim", v: d, cmd: name };   // v1.4.5: remember \bigl, \Biggl ... so it is written back as itself
           break;
         }
         if (name === "bigr" || name === "Bigr" || name === "biggr" || name === "Biggr") {
-          node = { type: "delim", v: this.readDelim() }; break;
+          node = { type: "delim", v: this.readDelim(), cmd: name }; break;
         }
-        if (name === "right") { node = { type: "delim", v: this.readDelim() }; break; }
-        if (name === "middle") { node = { type: "delim", v: this.readDelim() }; break; }
+        if (name === "right") { node = { type: "delim", v: this.readDelim(), cmd: "right" }; break; }
+        if (name === "middle") { node = { type: "delim", v: this.readDelim(), cmd: "middle" }; break; }
         if (name === "begin") {
           node = this.parseEnv(); break;
         }
@@ -544,7 +544,12 @@
       case "space": return "\\" + n.name + " ";
       case "newline": return "\\\\ ";
       case "sym": return "\\" + n.name + (n.name.length === 1 && /[a-zA-Z]/.test(n.name) ? " " : "");
-      case "delim": return (n.v.length > 1 ? "\\middle" + n.v + " " : "\\middle" + n.v);
+      // v1.4.5: \bigl(, \Biggr] ... used to be written as \middle( / \middle], which Temml and KaTeX reject
+      // outside \left...\right, so the MathML panel came back empty. Write the original command instead.
+      case "delim": {
+        const dc = n.cmd || "middle";
+        return "\\" + dc + (n.v.length > 1 || dc.length > 1 ? " " : "") + n.v + (n.v.length > 1 ? " " : "");
+      }
       case "text": return "\\" + n.name + "{" + n.text + "}";
       case "group": {
         const inner = tidyList(n.body);
@@ -1400,7 +1405,15 @@
           }
           return t;
         };
-        const body = parts.map((p, i) => putAmp(p) + (i < parts.length - 1 ? " " + ((blanksBefore[i + 1] || 0) > 0 ? "\\\\[" + fmtEm(1.5 * blanksBefore[i + 1]) + "]" : "\\\\") : "")).join(" ");
+        // v1.4.5: in aligned, a row without & goes in the right-aligned first column. If some rows have no
+        // relation sign (a title line, a header), those rows and the equations then start at different places.
+        // In that case line every row up on the left instead: drop the alignment & and start each row with &.
+        const marked = parts.map(putAmp);
+        const topAmp = t => { let d = 0; for (let k = 0; k < t.length; k++) { const ch = t[k]; if (ch === String.fromCharCode(92)) { k++; continue; } if ("{[(".includes(ch)) d++; else if ("}])".includes(ch)) d--; else if (ch === "&" && d === 0) return true; } return false; };
+        const mixed = marked.some(t => !topAmp(t));
+        const dropTopAmp = t => { let d = 0; for (let k = 0; k < t.length; k++) { const ch = t[k]; if (ch === String.fromCharCode(92)) { k++; continue; } if ("{[(".includes(ch)) d++; else if ("}])".includes(ch)) d--; else if (ch === "&" && d === 0) return t.slice(0, k) + t.slice(k + 1); } return t; };
+        const finalParts = mixed ? marked.map(t => "&" + dropTopAmp(t).trim()) : marked;
+        const body = finalParts.map((p, i) => p + (i < parts.length - 1 ? " " + ((blanksBefore[i + 1] || 0) > 0 ? "\\\\[" + fmtEm(1.5 * blanksBefore[i + 1]) + "]" : "\\\\") : "")).join(" ");
         const tex = "\\begin{aligned} " + body + " \\end{aligned}";
         return { text: tex, warnings: ["Several lines of Unicode were rebuilt as aligned equations."] };
       }
@@ -1696,6 +1709,104 @@
     finally { mathmlMode = false; }
   }
 
+  // v1.4.6: Word's MML2OMML.XSL turns an <mtable> with more than one cell in a row into a matrix whose
+  // columns are centred, and an equation array without alignment marks centres every line separately.
+  // A left-aligned stack made by Image -> LaTeX (every row starts with &, so the first cell is empty) came out
+  // in Word with each line centred. Rewrite such a stack as a one-cell-per-row table with <malignmark/> at the
+  // start of every row: Word then makes an equation array whose lines all start at the same left position.
+  // Tables aligned at = (content in the first cell) and matrices are left alone.
+  // v1.4.7: when MathML is pasted into Word as plain text, Word's paste reader ignores <malignmark/> and
+  // turns the one-cell-per-row table back into a matrix with centred lines. It does honour <maligngroup/>
+  // at the start of each row, which becomes an alignment point at the left edge. Use <maligngroup/>.
+  function isBlankCell(mtd) {
+    for (const n of Array.from(mtd.childNodes)) {
+      if (n.nodeType === 3) { if (n.nodeValue.trim()) return false; }
+      else if (n.nodeType === 1) {
+        if (!(n.localName === "mrow" && isBlankCell(n))) return false;
+      }
+    }
+    return true;
+  }
+  function wordAlignLeftStacks(mml) {
+    if (!mml || mml.indexOf("<mtable") < 0 || typeof DOMParser === "undefined") return mml;
+    try {
+      const doc = new DOMParser().parseFromString(mml, "application/xml");
+      if (doc.querySelector("parsererror")) return mml;
+      const NS = "http://www.w3.org/1998/Math/MathML";
+      let changed = false;
+      for (const table of Array.from(doc.getElementsByTagName("mtable"))) {
+        const rows = Array.from(table.children).filter(c => c.localName === "mtr");
+        if (rows.length < 2 || rows.length !== table.children.length) continue;
+        const cells = rows.map(r => Array.from(r.children).filter(c => c.localName === "mtd"));
+        const stack = cells.every(c => c.length === 1 || (c.length === 2 && isBlankCell(c[0])));
+        const lead = cells.some(c => c.length === 2 && isBlankCell(c[0]));
+        if (!stack || !lead) continue;
+        rows.forEach((row, i) => {
+          const c = cells[i];
+          let cell;
+          if (c.length === 2) { row.removeChild(c[0]); cell = c[1]; }
+          else cell = c[0];
+          const mark = doc.createElementNS(NS, "maligngroup");
+          cell.insertBefore(mark, cell.firstChild);
+        });
+        table.setAttribute("columnalign", "left");
+        changed = true;
+      }
+      if (!changed) return mml;
+      return new XMLSerializer().serializeToString(doc.documentElement);
+    } catch (e) { return mml; }
+  }
+
+  // v1.4.8: in Word, rows of a multi-line equation sit almost on top of each other. Word ignores
+  // rowspacing, mpadded and mspace for this when MathML is pasted, but an empty spacer row between
+  // two lines gives a clear gap. Add one empty row between neighbouring non-empty rows of
+  // left-aligned stacks (rows starting with <maligngroup/>) and of blocks aligned at = .
+  // Rows that already have an empty spacer row next to them are left as they are, and matrices,
+  // cases and gathered blocks are not touched.
+  function rowCells(row) {
+    return Array.from(row.children).filter(c => c.localName === "mtd");
+  }
+  function isAlignedEqTable(rows, cells) {
+    if (!cells.every(c => c.length === 2)) return false;
+    let rel = 0, content = 0;
+    for (const c of cells) {
+      if (isBlankCell(c[0]) && isBlankCell(c[1])) continue;
+      content++;
+      const txt = (c[1].textContent || "").replace(/\s+/g, "");
+      if (/^[=<>\u2264\u2265\u2260\u2248\u2261\u2192\u21d2\u221d]/.test(txt)) rel++;
+    }
+    return content >= 2 && rel === content;
+  }
+  function addRowSpacing(mml) {
+    if (!mml || mml.indexOf("<mtable") < 0 || typeof DOMParser === "undefined") return mml;
+    try {
+      const doc = new DOMParser().parseFromString(mml, "application/xml");
+      if (doc.querySelector("parsererror")) return mml;
+      const NS = "http://www.w3.org/1998/Math/MathML";
+      let changed = false;
+      for (const table of Array.from(doc.getElementsByTagName("mtable"))) {
+        const kids = Array.from(table.children);
+        const rows = kids.filter(c => c.localName === "mtr");
+        if (rows.length < 2 || rows.length !== kids.length) continue;
+        const cells = rows.map(rowCells);
+        const blank = cells.map(c => c.length > 0 && c.every(isBlankCell));
+        const leftStack = cells.every((c, i) => blank[i] ? c.length === 1 : (c.length === 1 && c[0].firstElementChild && c[0].firstElementChild.localName === "maligngroup"));
+        const aligned = !leftStack && isAlignedEqTable(rows, cells);
+        if (!leftStack && !aligned) continue;
+        const width = Math.max.apply(null, cells.map(c => c.length));
+        for (let i = rows.length - 1; i > 0; i--) {
+          if (blank[i] || blank[i - 1]) continue;
+          const spacer = doc.createElementNS(NS, "mtr");
+          for (let k = 0; k < width; k++) spacer.appendChild(doc.createElementNS(NS, "mtd"));
+          table.insertBefore(spacer, rows[i]);
+          changed = true;
+        }
+      }
+      if (!changed) return mml;
+      return new XMLSerializer().serializeToString(doc.documentElement);
+    } catch (e) { return mml; }
+  }
+
   function latexToMathML(latex, libs, opts) {
     opts = opts || {};
     const warnings = [];
@@ -1710,6 +1821,8 @@
       mml = m ? m[0] : "";
     }
     mml = cleanMathML(mml);
+    mml = wordAlignLeftStacks(mml);
+    mml = addRowSpacing(mml);
     if (opts.annotate && mml) {
       const inner = mml.replace(/^<math[^>]*>/, "").replace(/<\/math>\s*$/, "").trim();
       const tex = String(latex).trim().replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");

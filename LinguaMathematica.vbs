@@ -18,10 +18,22 @@ For Each c In Array(sh.ExpandEnvironmentStrings("%ProgramFiles%") & "\Google\Chr
   If chrome = "" And fso.FileExists(c) Then chrome = c
 Next
 
+' v1.5.0: start the local helper (Paste image, Open in Word) if it isn't already running.
+If fso.FileExists(d & "\LinguaMathematica-helper.ps1") Then
+  sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & d & "\LinguaMathematica-helper.ps1""", 0, False
+End If
+
+' Before Chrome starts, copy its saved window placement to the key Chrome reads when reopening,
+' so the window comes back where it was closed (position, size and maximized state).
+sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & d & "\LinguaMathematica-placement.ps1""", 0, True
+
 If chrome <> "" Then
   ' Dedicated profile folder keeps the app window separate from normal Chrome windows.
   ' --allow-file-access-from-files lets the offline image reader load its model from the models folder.
-  sh.Run """" & chrome & """ --app=""" & url & """ --user-data-dir=""" & d & "\chrome-profile"" --window-size=1500,1000 --allow-file-access-from-files", 1, False
+  sh.Run """" & chrome & """ --app=""" & url & """ --user-data-dir=""" & d & "\chrome-profile"" --allow-file-access-from-files", 1, False
 Else
   sh.Run """" & d & "\index.html""", 1, False
 End If
+
+' Keep the window on its pinned taskbar button instead of a separate button on the right.
+sh.Run "powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File """ & d & "\LinguaMathematica-taskbar.ps1""", 0, False
